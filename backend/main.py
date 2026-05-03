@@ -6,6 +6,7 @@ import joblib
 import math
 import io
 import base64
+import os
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
@@ -16,15 +17,19 @@ app = FastAPI(title="Fuselage Analysis API")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=["*"],
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-model    = joblib.load("ml/saved_model/model.pkl")
-scaler_X = joblib.load("ml/saved_model/scaler_X.pkl")
-scaler_y = joblib.load("ml/saved_model/scaler_y.pkl")
-TARGETS  = joblib.load("ml/saved_model/targets.pkl")
+# Fix ML model path — works both locally and on Render
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MODEL_DIR = os.path.join(BASE_DIR, "ml", "saved_model")
+
+model    = joblib.load(os.path.join(MODEL_DIR, "model.pkl"))
+scaler_X = joblib.load(os.path.join(MODEL_DIR, "scaler_X.pkl"))
+scaler_y = joblib.load(os.path.join(MODEL_DIR, "scaler_y.pkl"))
+TARGETS  = joblib.load(os.path.join(MODEL_DIR, "targets.pkl"))
 
 MAT_MAP = {'Aluminum': 0, 'Titanium': 1, 'Steel': 2, 'CFRP': 3}
 MAT_PROPS = {
@@ -206,12 +211,10 @@ def visualize(data: InputData):
     dP_MPa  = data.delta_P * 0.001
     sigma_h = (dP_MPa * r) / t
 
-    # Buckling check
     P_cr_MPa   = 0.605 * E_MPa * (t/r)**2 / math.sqrt(1 - nu**2)
     P_cr_kPa   = P_cr_MPa * 1000
     is_buckled = data.delta_P >= P_cr_kPa
 
-    # Aspect ratio changes with radius — longer fuselage for larger radius
     aspect = min(max(r / 800, 1.2), 3.5)
 
     fig = plt.figure(figsize=(7, 3.5), facecolor='#080e17')
@@ -223,16 +226,13 @@ def visualize(data: InputData):
     z_vals = np.linspace(0, 1, 40)
     T, Z   = np.meshgrid(theta, z_vals)
 
-    # Stress pattern changes with inputs
     if is_buckled:
-        # Buckled — irregular stress concentrations visible
         stress = sigma_h * (
             0.5
             + 0.25 * np.sin(np.pi * Z)
             + 0.25 * np.abs(np.sin(3 * T)) * np.cos(np.pi * Z)
         )
     else:
-        # Safe — smooth axial gradient (realistic pressurized cylinder)
         stress = sigma_h * (0.55 + 0.45 * np.sin(np.pi * Z))
 
     X_cyl = np.cos(T)
@@ -251,7 +251,6 @@ def visualize(data: InputData):
         shade=False,
     )
 
-    # End rings
     theta_cap = np.linspace(0, 2 * np.pi, 80)
     ax.plot(np.cos(theta_cap), np.sin(theta_cap), 0,
             color='#3a6a8a', linewidth=0.8)
@@ -259,9 +258,8 @@ def visualize(data: InputData):
             color='#f85149' if is_buckled else '#3fb950',
             linewidth=1.2)
 
-    # Status text on figure
     status_color = '#f85149' if is_buckled else '#3fb950'
-    status_text  = f'⚠ BUCKLED' if is_buckled else '✓ SAFE'
+    status_text  = '⚠ BUCKLED' if is_buckled else '✓ SAFE'
     fig.text(
         0.02, 0.96,
         f'σh = {sigma_h:.1f} MPa   Pcr = {P_cr_kPa:.0f} kPa   {status_text}',
